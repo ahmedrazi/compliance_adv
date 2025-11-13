@@ -1,0 +1,389 @@
+!
+! Cisco NX-OS Test Configuration - GOOD COMPLIANCE
+! ================================================
+! This configuration demonstrates good security practices
+! and should pass most compliance checks
+!
+! Device: Nexus 9000 Series
+! Version: 10.6(x)
+!
+
+version 10.6(1)
+feature-set fabric
+
+!
+! === SYSTEM HARDENING ===
+!
+! Guest Shell disabled (CRITICAL security gap)
+no feature guestshell
+
+! FIPS mode enabled
+fips mode enable
+
+! Password requirements
+password strength-check
+
+!
+! === BASIC DEVICE INFO ===
+!
+hostname NEXUS-DC-CORE-01
+vdc NEXUS-DC-CORE-01 id 1
+  limit-resource vlan minimum 16 maximum 4094
+  limit-resource vrf minimum 2 maximum 4096
+  limit-resource port-channel minimum 0 maximum 511
+  limit-resource m4route-mem minimum 58 maximum 58
+  limit-resource m6route-mem minimum 8 maximum 8
+
+!
+! === USER MANAGEMENT ===
+!
+! Local users with Type-5 SHA-512 encrypted passwords
+username admin password 5 $5$ABCDEF$longrandomhashedpassword123456789 role network-admin
+username operator password 5 $5$GHIJKL$anotherrandomhashedpassword987654 role network-operator
+
+! Advanced password hashing (Type 8)
+username security password 8 $8$Uy8rT6Lw$advanced.password.hash role network-admin
+
+! Password history to prevent reuse
+password history 5
+
+!
+! === AAA CONFIGURATION ===
+!
+! AAA enabled with TACACS+ and local fallback
+aaa authentication login default group tacacs+ local
+aaa authentication login console group tacacs+ local
+aaa authorization commands default group tacacs+ local
+aaa accounting default group tacacs+
+aaa accounting commands default group tacacs+
+
+! TACACS+ servers with Type-6 (AES) encryption - CRITICAL!
+tacacs-server host 10.10.10.10 key 6 AISTdsQEwR3jKlmNOpRqt timeout 5
+tacacs-server host 10.10.10.11 key 6 BKSUetRFxS4kLmnOPqRsu timeout 5
+tacacs-server timeout 5
+
+! RADIUS servers with Type-6 encryption
+radius-server host 10.10.10.20 key 6 CLTVE uTGYT5lMnoOPrStu auth-port 1812 acct-port 1813
+radius-server timeout 5
+
+!
+! === SSH CONFIGURATION ===
+!
+! SSH enabled with strong key
+feature ssh
+ssh key rsa 2048
+
+! Telnet disabled (insecure)
+no feature telnet
+
+!
+! === CONSOLE AND VTY SECURITY ===
+!
+! Console timeout configured
+line console
+  exec-timeout 10
+
+! VTY lines secured
+line vty
+  exec-timeout 10
+  access-class VTY-ACCESS in
+  session-limit 5
+
+! VTY access control list
+ip access-list VTY-ACCESS
+  10 permit ip 10.0.0.0/8 any
+  20 permit ip 172.16.0.0/12 any
+  30 permit ip 192.168.0.0/16 any
+  40 deny ip any any log
+
+!
+! === SNMP CONFIGURATION ===
+!
+! SNMPv3 with authentication and privacy (encryption)
+snmp-server user snmpadmin network-admin auth sha AuthPassword123! priv aes-128 PrivPassword456!
+snmp-server globalEnforcePriv
+
+! Default community strings removed
+no snmp-server community public
+no snmp-server community private
+
+!
+! === LOGGING CONFIGURATION ===
+!
+! Remote logging configured
+logging server 10.10.10.100 6 use-vrf management
+logging server 10.10.10.101 6 use-vrf management
+
+! Logging source interface
+logging source-interface loopback0
+
+! Logging with millisecond timestamps
+logging timestamp milliseconds
+
+! Logging facility
+logging facility local7
+
+! Logging to local file
+logging logfile messages 7 size 8388608
+
+! Console logging disabled (prevents performance impact)
+no logging console
+
+! Monitor logging limited
+logging monitor 6
+
+!
+! === NTP CONFIGURATION ===
+!
+! NTP with authentication
+feature ntp
+ntp authenticate
+ntp authentication-key 1 md5 NtpSecretKey123! 7
+ntp trusted-key 1
+ntp server 10.10.10.50 key 1 use-vrf management
+ntp server 10.10.10.51 key 1 use-vrf management
+ntp source-interface loopback0
+
+!
+! === BANNER ===
+!
+banner motd ^
+******************************************************************
+*                   AUTHORIZED ACCESS ONLY                      *
+*  This system is for authorized use only. Unauthorized access  *
+*  is prohibited and will be prosecuted to the fullest extent   *
+*  of the law. All activities are monitored and logged.         *
+******************************************************************
+^
+
+!
+! === MANAGEMENT INTERFACE ===
+!
+interface mgmt0
+  description Management Interface
+  ip address 10.10.10.1/24
+  no shutdown
+
+vrf context management
+  ip route 0.0.0.0/0 10.10.10.254
+
+!
+! === LOOPBACK INTERFACES ===
+!
+interface loopback0
+  description Management Loopback
+  ip address 10.255.255.1/32
+
+interface loopback1
+  description Router ID
+  ip address 10.255.255.101/32
+
+!
+! === CONTROL PLANE SECURITY ===
+!
+! Control Plane Policing (CoPP) - strict profile
+feature copp
+copp profile strict
+
+! IP source routing disabled (CRITICAL security gap)
+no ip source-route
+
+!
+! === ROUTING PROTOCOL SECURITY ===
+!
+feature bgp
+feature ospf
+feature eigrp
+
+! BGP with authentication and security
+router bgp 65001
+  router-id 10.255.255.1
+  neighbor 10.1.1.1 remote-as 65002
+    password BGPSecretKey123!
+    maximum-prefix 1000 75
+    ttl-security hops 1
+  address-family ipv4 unicast
+    redistribute direct route-map CONNECTED-ONLY
+
+! OSPF with authentication
+router ospf 100
+  router-id 10.255.255.1
+  area 0 authentication message-digest
+
+! Route filtering
+ip prefix-list ALLOWED-ROUTES seq 10 permit 10.0.0.0/8 le 24
+ip prefix-list ALLOWED-ROUTES seq 20 permit 172.16.0.0/12 le 24
+
+route-map CONNECTED-ONLY permit 10
+  match ip address prefix-list ALLOWED-ROUTES
+
+!
+! === LAYER 2 SECURITY ===
+!
+! DHCP snooping
+feature dhcp
+ip dhcp snooping
+ip dhcp snooping vlan 10-100
+
+! Dynamic ARP Inspection
+ip arp inspection vlan 10-100
+ip arp timeout 300
+
+!
+! === VLAN CONFIGURATION ===
+!
+feature private-vlan
+
+vlan 1
+  name default
+
+vlan 10
+  name MANAGEMENT
+  
+vlan 20
+  name SERVERS
+
+vlan 30
+  name WORKSTATIONS
+
+vlan 999
+  name NATIVE-VLAN
+
+! Private VLAN for isolation
+vlan 100
+  private-vlan primary
+  private-vlan association 101
+
+vlan 101
+  private-vlan isolated
+
+!
+! === INTERFACE CONFIGURATIONS ===
+!
+! Management interfaces (trusted)
+interface Ethernet1/1
+  description Uplink to Core
+  no switchport
+  ip address 10.1.1.1/30
+  ip verify unicast source reachable-via rx
+  no ip redirects
+  no ip unreachables
+  no ip proxy-arp
+  no ip directed-broadcast
+  ip dhcp snooping trust
+  ip arp inspection trust
+  storm-control broadcast level 10
+  storm-control multicast level 10
+  no shutdown
+
+interface Ethernet1/2
+  description Server Connection
+  switchport mode access
+  switchport access vlan 20
+  switchport nonegotiate
+  switchport port-security
+  switchport port-security maximum 2
+  switchport port-security violation restrict
+  switchport port-security mac-address sticky
+  spanning-tree port type edge
+  spanning-tree bpduguard enable
+  storm-control broadcast level 10
+  storm-control multicast level 10
+  no cdp enable
+  no lldp transmit
+  no shutdown
+
+interface Ethernet1/3
+  description Trunk to Access Switch
+  switchport mode trunk
+  switchport trunk native vlan 999
+  switchport trunk allowed vlan 10,20,30
+  switchport nonegotiate
+  storm-control broadcast level 10
+  storm-control multicast level 10
+  spanning-tree port type network
+  no shutdown
+
+!
+! === VPC CONFIGURATION (if using vPC) ===
+!
+feature vpc
+feature lacp
+
+vpc domain 1
+  peer-keepalive destination 10.10.10.2 source 10.10.10.1 vrf management
+  peer-gateway
+  auto-recovery
+  delay restore 150
+
+!
+! === QOS CONFIGURATION ===
+!
+feature qos
+
+class-map type qos match-all CLASS-VOICE
+  match access-group name VOICE-TRAFFIC
+
+policy-map type qos QOS-POLICY
+  class CLASS-VOICE
+    set dscp ef
+
+ip access-list VOICE-TRAFFIC
+  10 permit udp any any range 16384 32767
+
+!
+! === MONITORING AND MAINTENANCE ===
+!
+! SPAN for monitoring
+monitor session 1
+  source interface Ethernet1/1
+  destination interface Ethernet1/48
+
+! Call-Home
+callhome
+  email-contact netadmin@company.com
+  phone-contact +1-555-123-4567
+
+! Smart Licensing
+feature smartlicense
+
+! Scheduler for automated backups
+feature scheduler
+scheduler aaa-authentication password SchedulerPassword123!
+
+scheduler job name config-backup
+  checkpoint file bootflash:backup-$(TIMESTAMP).cfg
+
+scheduler schedule name daily-backup
+  time daily 02:00
+  job name config-backup
+
+! NetFlow for traffic analysis
+feature netflow
+
+flow exporter NETFLOW-EXPORT
+  destination 10.10.10.200
+  transport udp 2055
+  source mgmt0
+  version 9
+
+!
+! === ACCESS CONTROL LISTS ===
+!
+ip access-list MGMT-ACCESS
+  10 permit ip 10.0.0.0/8 any
+  20 permit ip 172.16.0.0/12 any
+  30 permit ip 192.168.0.0/16 any
+  40 deny ip any any log
+
+!
+! === SPANNING TREE ===
+!
+spanning-tree mode rapid-pvst
+spanning-tree loopguard default
+spanning-tree bridge assurance
+
+!
+! === END OF CONFIGURATION ===
+!
+end
